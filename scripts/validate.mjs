@@ -8,13 +8,14 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildIndex, indexText, sameIndex } from './lib/index.mjs';
 import { parseManifest, validId, writeManifest } from './lib/manifest.mjs';
 import { modrinth } from './lib/modrinth.mjs';
 import { extractCode, parseSubmitCode } from './lib/submit.mjs';
 import { resolveSubmission, verifyManifest } from './lib/verify.mjs';
 
-const ROOT = new URL('..', import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL('..', import.meta.url));  // Windows'ta da doğru yol
 const PACKS = join(ROOT, 'packs');
 const BINARY = /\.(jar|exe|dll|so|dylib|zip|mrpack|class|bin|7z|rar|msi)$/i;
 const MAINTAINERS = ['omer-faruk-g', 'github-actions[bot]'];
