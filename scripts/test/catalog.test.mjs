@@ -1,0 +1,176 @@
+// catalog.test.mjs — doğrulayıcı testleri (ağ yok, sahte Modrinth). Çalıştırma: node --test scripts/test/
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import test from 'node:test';
+import { buildIndex, sameIndex } from '../lib/index.mjs';
+import { checkManifest, packId, parseManifest, safeUrl, writeManifest } from '../lib/manifest.mjs';
+import { modrinth } from '../lib/modrinth.mjs';
+import { extractCode, parseSubmitCode } from '../lib/submit.mjs';
+import { resolveSubmission, verifyManifest } from '../lib/verify.mjs';
+
+const h = (a, s) => createHash(a).update(Buffer.from(s)).digest('hex');
+const jar = (project, version, file, body) => ({
+  name: file, project, version, file, size: Buffer.byteLength(body), sha1: h('sha1', body), sha512: h('sha512', body), sha256: h('sha256', body),
+  url: `https://cdn.modrinth.com/data/${project}/versions/${version}/${file.replace(/\+/g, '%2B')}`,
+});
+
+// Sahte Modrinth: sürümler, proje başlıkları ve CDN dosyaları.
+function fakeModrinth(entries, { mc = '1.21.8', cdnOverride = {} } = {}) {
+  const versions = new Map(), cdn = new Map(), seen = [];
+  for (const e of entries) {
+    const m = jar(e.project, e.version, e.file, e.body);
+    versions.set(e.version, {
+      id: e.version, project_id: e.project, name: `${e.file} v1`, game_versions: e.mc ?? [mc], loaders: e.loaders ?? ['fabric'],
+      files: [{ url: m.url, filename: e.file, size: m.size, primary: true, hashes: { sha1: m.sha1, sha512: m.sha512 } }],
+    });
+    cdn.set(m.url, cdnOverride[e.file] ?? e.body);
+  }
+  const fetch = async (url) => {
+    seen.push(url);
+    const u = new URL(url);
+    if (u.host === 'api.modrinth.com' && u.pathname === '/v2/versions') {
+      const ids = JSON.parse(u.searchParams.get('ids'));
+      return Response.json(ids.filter((i) => versions.has(i)).map((i) => versions.get(i)));
+    }
+    if (u.host === 'api.modrinth.com' && u.pathname === '/v2/projects')
+      return Response.json(JSON.parse(u.searchParams.get('ids')).map((id) => ({ id, title: `Proje ${id}` })));
+    if (cdn.has(url)) return new Response(cdn.get(url));
+    return new Response('yok', { status: 404 });
+  };
+  return { mr: modrinth(fetch), seen };
+}
+
+const SODIUM = { project: 'AANobbMI', version: 'Ab12Cd34', file: 'sodium-fabric-0.7.3+mc1.21.8.jar', body: 'sodium-icerik' };
+const ZOOM = { project: 'w7ThoJFB', version: 'Zz99Yy88', file: 'zoomify-2.14.jar', body: 'zoom-icerik' };
+
+// launcher/tests/catalog_test.cpp test_submit ile aynı biçim.
+const code = (extra = '') => 'PPLPACK1\nname=PvP Boost\ntag=pvp\nmc=1.21.8\nloader=fabric\nxmx=3072\nhud=fps,cps,zoom\nzoom=V 6.00\n' +
+  'q=F6 /spawn\nq=- /home\ndesc=satir1 satir2\nbench=412.0 198.0 RTX 3060\n' +
+  `v=AANobbMI/Ab12Cd34/${h('sha512', SODIUM.body).slice(0, 16)}\nv=w7ThoJFB/Zz99Yy88/${h('sha512', ZOOM.body).slice(0, 16)}\n` + extra;
+
+test('gönderim kodu Issue formundan çıkarılır ve ayrıştırılır', () => {
+  const body = `### Paket kodu\n\n\`\`\`text\n${code()}\`\`\`\n\n### Kurallar\n\n- [x] tamam`;
+  const { sub, errors } = parseSubmitCode(extractCode(body));
+  assert.deepEqual(errors, []);
+  assert.equal(sub.name, 'PvP Boost');
+  assert.equal(sub.xmxMb, 3072);
+  assert.deepEqual(sub.hud, { fps: true, cps: true, ping: false, zoom: true, zoomKey: 'V', zoomFactor: 6 });
+  assert.deepEqual(sub.quick, [{ key: 'F6', cmd: '/spawn' }, { key: '', cmd: '/home' }]);
+  assert.equal(sub.versions.length, 2);
+  assert.equal(sub.bench.gpu, 'RTX 3060');
+});
+
+test('kötü gönderim kodları reddedilir', () => {
+  const bad = [
+    ['PPLPACK2\nname=x', 'PPLPACK1'],
+    [code().replace('tag=pvp', 'tag=hile'), 'etiket'],
+    [code().replace('xmx=3072', 'xmx=99999'), 'RAM'],
+    [code().replace('q=F6 /spawn', 'q=F6 spawn'), 'kısa komut'],
+    [code().replace('zoom=V 6.00', 'zoom=V 99'), 'zoom'],
+    [code('v=AANobbMI/Ab12Cd34/0000000000000000\n'), 'iki kez'],
+    [code('v=../../etc/passwd\n'), 'mod satırı'],
+    [code('name=ikinci\n'), 'iki kez'],
+  ];
+  for (const [c, want] of bad) {
+    const { errors } = parseSubmitCode(c);
+    assert.ok(errors.some((e) => e.includes(want)), `${want}: ${errors.join(', ')}`);
+  }
+});
+
+test('adres kuralları yalnızca cdn.modrinth.com kabul eder', () => {
+  const m = jar('AANobbMI', 'Ab12Cd34', 'sodium+x.jar', 'x');
+  assert.equal(safeUrl(m), null);
+  for (const url of [
+    'http://cdn.modrinth.com/data/AANobbMI/versions/Ab12Cd34/sodium%2Bx.jar',
+    'https://cdn.modrinth.com.evil.io/data/AANobbMI/versions/Ab12Cd34/sodium%2Bx.jar',
+    'https://cdn.modrinth.com:8443/data/AANobbMI/versions/Ab12Cd34/sodium%2Bx.jar',
+    'https://user@cdn.modrinth.com/data/AANobbMI/versions/Ab12Cd34/sodium%2Bx.jar',
+    'https://cdn.modrinth.com/data/BBBBBBBB/versions/Ab12Cd34/sodium%2Bx.jar',
+    'https://cdn.modrinth.com/data/AANobbMI/versions/Ab12Cd34/other.jar',
+    'https://cdn.modrinth.com/data/AANobbMI/versions/Ab12Cd34/sodium%2Bx.jar?x=1',
+    'https://github.com/a/b/releases/download/sodium%2Bx.jar',
+  ]) assert.notEqual(safeUrl({ ...m, url }), null, url);
+});
+
+test('gönderim tam manifeste çevrilir: SHA-256 bot tarafından hesaplanır', async () => {
+  const { mr, seen } = fakeModrinth([SODIUM, ZOOM]);
+  const { sub } = parseSubmitCode(code());
+  const { pack, errors } = await resolveSubmission(sub, 'Gamer42', mr);
+  assert.deepEqual(errors, []);
+  assert.equal(pack.id, 'pvp-boost-gamer42');
+  assert.equal(pack.author, 'Gamer42');
+  assert.equal(pack.mods[0].sha256, h('sha256', SODIUM.body));
+  assert.equal(pack.mods[0].name, 'Proje AANobbMI');
+  assert.ok(seen.every((u) => u.startsWith('https://api.modrinth.com/') || u.startsWith('https://cdn.modrinth.com/')));
+  const text = writeManifest(pack);
+  const back = parseManifest(text);
+  assert.deepEqual(back.errors, []);
+  assert.equal(writeManifest(back.pack), text, 'yeniden yazım aynı bayt');
+  assert.ok(Buffer.byteLength(text) < 3000);
+});
+
+test('CDN dosyası Modrinth kaydıyla uyuşmazsa reddedilir', async () => {
+  const { mr } = fakeModrinth([SODIUM, ZOOM], { cdnOverride: { 'zoomify-2.14.jar': 'degistirilmis' } });
+  const { errors } = await resolveSubmission(parseSubmitCode(code()).sub, 'gamer42', mr);
+  assert.ok(errors.some((e) => e.includes('uyuşmuyor')));
+});
+
+test('uyumsuz sürüm, yanlış proje ve olmayan sürüm reddedilir', async () => {
+  for (const [entries, want] of [
+    [[SODIUM, { ...ZOOM, mc: ['1.20.1'] }], 'uyumlu değil'],
+    [[SODIUM, { ...ZOOM, loaders: ['forge'] }], 'uyumlu değil'],
+    [[SODIUM, { ...ZOOM, project: 'XXXXXXXX' }], 'başka bir projeye'],
+    [[SODIUM], 'sürüm yok'],
+  ]) {
+    const { mr } = fakeModrinth(entries);
+    const { errors } = await resolveSubmission(parseSubmitCode(code()).sub, 'gamer42', mr);
+    assert.ok(errors.some((e) => e.includes(want)), `${want}: ${errors.join(', ')}`);
+  }
+});
+
+test('var olan manifest yeniden doğrulanır, silinen sürüm "bozuk" yapar', async () => {
+  const { mr } = fakeModrinth([SODIUM, ZOOM]);
+  const { pack } = await resolveSubmission(parseSubmitCode(code()).sub, 'gamer42', mr);
+  assert.deepEqual((await verifyManifest(pack, mr)).errors, []);
+  const tampered = structuredClone(pack);
+  tampered.mods[0].sha256 = '0'.repeat(64);
+  assert.ok((await verifyManifest(tampered, mr)).errors.length > 0, 'yanlış SHA-256 yakalanır');
+  const gone = fakeModrinth([SODIUM]).mr;
+  const r = await verifyManifest(pack, gone, { download: false });
+  assert.equal(r.broken, true);
+});
+
+test('manifest kuralları launcher ile aynı', async () => {
+  const { mr } = fakeModrinth([SODIUM, ZOOM]);
+  const { pack } = await resolveSubmission(parseSubmitCode(code()).sub, 'gamer42', mr);
+  const bad = (f) => { const p = structuredClone(pack); f(p); return checkManifest(p).length > 0; };
+  assert.ok(bad((p) => { p.tag = 'hile'; }));
+  assert.ok(bad((p) => { p.settings.xmxMb = 512; }));
+  assert.ok(bad((p) => { p.mods.push(p.mods[0]); }));
+  assert.ok(bad((p) => { p.mods.push(jar('AANobbMI', 'Ab12Cd34', 'hybridengine-4.1.0.jar', 'motor')); }));
+  assert.ok(bad((p) => { p.mods = []; }));
+  assert.ok(bad((p) => { p.settings.quick = Array(10).fill({ key: '', cmd: '/a' }); }));
+  assert.equal(packId('Çok   Güzel -- Paket', ''), 'cok-guzel-paket');
+  assert.equal(packId('!!', 'Ali'), 'paket-ali');
+});
+
+test('index manifest baytlarından üretilir, hatalı dosya atlanır', async () => {
+  const { mr } = fakeModrinth([SODIUM, ZOOM]);
+  const { pack } = await resolveSubmission(parseSubmitCode(code()).sub, 'gamer42', mr);
+  const text = writeManifest(pack);
+  const { index, errors } = buildIndex([
+    { name: 'pvp-boost-gamer42.pplpack.json', text, updated: '2026-12-19' },
+    { name: 'yanlis-ad.pplpack.json', text, updated: '2026-12-19' },
+    { name: 'bozuk.pplpack.json', text: '{', updated: '2026-12-19' },
+  ], new Map([['pvp-boost-gamer42', 'ok']]), new Date('2026-12-20T10:00:00Z'));
+  assert.equal(errors.length, 2);
+  assert.equal(index.format, 'ppl-catalog/1');
+  assert.equal(index.packs.length, 1);
+  const e = index.packs[0];
+  assert.equal(e.sha256, h('sha256', text));
+  assert.equal(e.bytes, Buffer.byteLength(text));
+  assert.equal(e.manifest, 'packs/pvp-boost-gamer42.pplpack.json');
+  assert.deepEqual(e.bench, { avgFps: 412, low1Fps: 198, gpu: 'RTX 3060' });
+  const again = buildIndex([{ name: 'pvp-boost-gamer42.pplpack.json', text, updated: '2026-12-19' }], new Map(), new Date());
+  assert.ok(sameIndex(index, again.index), 'yalnızca zaman farklıysa aynı sayılır');
+});

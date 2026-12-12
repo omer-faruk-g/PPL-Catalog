@@ -1,0 +1,12 @@
+{
+  "name": "ppl-catalog",
+  "private": true,
+  "type": "module",
+  "description": "Photon Pulse Launcher Katalog Pazarı: yalnızca JSON paket listesi (jar yok)",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test scripts/test/*.test.mjs",
+    "check": "node scripts/validate.mjs check",
+    "index": "node scripts/validate.mjs index"
+  }
+}

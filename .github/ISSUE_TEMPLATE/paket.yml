@@ -1,0 +1,29 @@
+name: Paket gönder / Submit a pack
+description: Photon Pulse Launcher "Katalog için Paketle" çıktısını kataloğa gönder.
+title: "[Paket] "
+labels: ["paket"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Bu form launcher'daki **Katalog için Paketle** sihirbazından açılır ve paket kodu otomatik doldurulur.
+        Bot kodu okur, her modu Modrinth'ten indirip doğrular, SHA-256 özetlerini kendisi hesaplar ve paketi onaya gönderir.
+        Katalogda hiçbir jar tutulmaz: modlar her zaman doğrudan cdn.modrinth.com adresinden iner.
+
+        This form is opened by the launcher's **Pack for Catalog** wizard with the pack code filled in. A bot resolves the
+        code on Modrinth, downloads and verifies every mod, computes SHA-256 itself and opens a pull request for review.
+  - type: textarea
+    id: code
+    attributes:
+      label: Paket kodu / Pack code
+      description: PPLPACK1 ile başlayan metin. Launcher doldurur; adres çok uzunsa panoya kopyalanır, buraya yapıştır.
+      render: text
+    validations:
+      required: true
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Kurallar / Rules
+      options:
+        - label: Paketteki modların yalnızca Modrinth'ten indirileceğini ve paket adının kimseyi taklit etmediğini onaylıyorum. / Mods are only downloaded from Modrinth and the pack name does not impersonate anyone.
+          required: true

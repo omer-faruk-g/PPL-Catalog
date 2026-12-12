@@ -1,0 +1,37 @@
+# catalog-index.json: main'e her paket birleşince ve haftada bir yeniden üretilir. Haftalık çalışma Modrinth'ten
+# silinmiş sürümleri bulur ve paketi "broken" işaretler (launcher'da Kur kapalı görünür).
+name: Katalog listesi
+on:
+  push:
+    branches: [main]
+    paths: ['packs/**', 'scripts/**']
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: index
+  cancel-in-progress: false
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Listeyi üret
+        run: node scripts/validate.mjs index --online
+      - name: Değiştiyse kaydet
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add catalog-index.json
+          if ! git diff --cached --quiet; then
+            git commit -m "catalog-index.json güncellendi"
+            git push
+          fi

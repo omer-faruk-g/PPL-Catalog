@@ -1,0 +1,8 @@
+out/
+node_modules/
+*.jar
+*.exe
+*.dll
+*.so
+*.zip
+*.mrpack

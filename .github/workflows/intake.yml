@@ -1,0 +1,54 @@
+# Paket gönderimi: "paket" etiketli Issue açılınca (ya da düzenlenince) gönderim kodu doğrulanır, tam manifest üretilir
+# ve packs/ altına PR açılır. Issue gövdesi güvenilmez veridir: yalnızca validate.mjs okur (olay JSON'undan), kabuğa
+# hiçbir zaman verilmez. Kabuğa giden tek değer, betiğin [a-z0-9-] ile sınırladığı paket kimliğidir.
+name: Paket gönderimi
+on:
+  issues:
+    types: [opened, edited]
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+concurrency:
+  group: intake-${{ github.event.issue.number }}
+  cancel-in-progress: true
+jobs:
+  intake:
+    if: contains(github.event.issue.labels.*.name, 'paket') && github.event.issue.state == 'open'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Testler
+        run: npm test
+      - name: Doğrula ve manifest üret
+        id: intake
+        run: node scripts/validate.mjs intake "$GITHUB_EVENT_PATH" out
+      - name: PR aç
+        if: steps.intake.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACK_ID: ${{ steps.intake.outputs.id }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          case "$PACK_ID" in (*[!a-z0-9-]*|'') echo "gecersiz kimlik"; exit 1;; esac
+          branch="paket/${PACK_ID}-${ISSUE}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          cp "out/${PACK_ID}.pplpack.json" "packs/${PACK_ID}.pplpack.json"
+          git add "packs/${PACK_ID}.pplpack.json"
+          git commit -m "Paket: ${PACK_ID} (#${ISSUE})"
+          git push --force origin "$branch"
+          if ! gh pr create --base main --head "$branch" --title "Paket: ${PACK_ID}" --body-file out/pr.md; then
+            gh pr edit "$branch" --body-file out/pr.md
+          fi
+      - name: Issue'ya sonucu yaz
+        if: always() && steps.intake.outputs.comment == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: gh issue comment "$ISSUE" --body-file out/comment.md
