@@ -1,5 +1,20 @@
 {
  "format": "ppl-catalog/1",
- "updated": "2026-12-12T00:00:00Z",
- "packs": []
+ "updated": "2026-12-12T10:30:08Z",
+ "packs": [
+  {
+   "id": "ppl-test-paketi-omer-faruk-g",
+   "name": "PPL Test Paketi",
+   "author": "omer-faruk-g",
+   "tag": "lowend",
+   "mc": "1.21.8",
+   "loader": "fabric",
+   "mods": 1,
+   "manifest": "packs/ppl-test-paketi-omer-faruk-g.pplpack.json",
+   "sha256": "07aa440e1f9af38dba1c49409680ec3df13d470a0c553ec1c334744269d70065",
+   "bytes": 970,
+   "updated": "2026-12-12",
+   "status": "ok"
+  }
+ ]
 }
