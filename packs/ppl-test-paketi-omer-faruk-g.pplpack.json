@@ -1,0 +1,15 @@
+{
+  "format": "ppl-pack/1",
+  "id": "ppl-test-paketi-omer-faruk-g",
+  "name": "PPL Test Paketi",
+  "author": "omer-faruk-g",
+  "description": "Katalog akışını denemek için küçük test paketi (yalnızca Sodium).",
+  "tag": "lowend",
+  "mc": "1.21.8",
+  "loader": "fabric",
+  "loaderVersion": "",
+  "settings": {"xmxMb": 2048, "hud": {"fps": true, "cps": false, "ping": false, "zoom": false, "zoomKey": "C", "zoomFactor": 4.00}, "quick": []},
+  "mods": [
+    {"name": "Sodium", "project": "AANobbMI", "version": "7pwil2dy", "file": "sodium-fabric-0.7.3+mc1.21.8.jar", "url": "https://cdn.modrinth.com/data/AANobbMI/versions/7pwil2dy/sodium-fabric-0.7.3%2Bmc1.21.8.jar", "size": 1621285, "sha1": "c9ed2b00385ea191e81ea4da51c008755fe90a26", "sha512": "2c7fe998cd7d20c6decdc944df733db870ab364a64cfdbd4c504c1f4f11d3e41dc1b29555e73fbafc051b4c4fbfbd7b5262d13b9d874f4b1b8860de8aefeac53", "sha256": "388323a88c22a56357ff3f6b782b446ceb47006122b6bd62a9ec81b22bef2d70"}
+  ]
+}
