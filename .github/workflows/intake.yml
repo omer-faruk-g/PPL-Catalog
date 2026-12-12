@@ -18,10 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
       - name: Testler
         run: npm test
       - name: Doğrula ve manifest üret
@@ -38,10 +38,14 @@ jobs:
           branch="paket/${PACK_ID}-${ISSUE}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          base="$(git rev-parse HEAD)"
           git checkout -B "$branch"
           cp "out/${PACK_ID}.pplpack.json" "packs/${PACK_ID}.pplpack.json"
           git add "packs/${PACK_ID}.pplpack.json"
           git commit -m "Paket: ${PACK_ID} (#${ISSUE})"
+          # Bot PR'larında Doğrulama iş akışı onay bekleyebilir: aynı denetimleri PR açılmadan burada da çalıştır.
+          node scripts/validate.mjs pr "$base" "github-actions[bot]"
+          node scripts/validate.mjs check
           git push --force origin "$branch"
           if ! gh pr create --base main --head "$branch" --title "Paket: ${PACK_ID}" --body-file out/pr.md; then
             gh pr edit "$branch" --body-file out/pr.md
