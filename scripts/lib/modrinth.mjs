@@ -33,16 +33,32 @@ export function modrinth(fetchImpl = globalThis.fetch) {
       }
       return out;
     },
-    // Jar'ı belleğe indirir (diske ya da depoya yazılmaz) ve özetlerini döndürür. Yönlendirme kabul edilmez.
+    // Jar'ı akış halinde okuyup özetler (diske ya da depoya yazılmaz, bellekte tutulmaz). Yönlendirme kabul edilmez.
+    // v6.2: beyan edilen boyutun (en çok MAX_FILE) ötesi okunmaz; dev ya da sonsuz yanıt botu tüketemez.
     async hashFile(mod) {
       const bad = safeUrl(mod);
       if (bad) throw new Error(bad);
+      const limit = Math.min(Number(mod.size) > 0 ? Number(mod.size) : MAX_FILE, MAX_FILE);
       const r = await fetchImpl(mod.url, { headers: { 'User-Agent': UA }, redirect: 'error' });
       if (!r.ok) throw new Error(`${mod.file}: indirilemedi (HTTP ${r.status})`);
-      const buf = Buffer.from(await r.arrayBuffer());
-      if (buf.length > MAX_FILE) throw new Error(`${mod.file}: dosya çok büyük`);
-      const h = (a) => createHash(a).update(buf).digest('hex');
-      return { size: buf.length, sha1: h('sha1'), sha512: h('sha512'), sha256: h('sha256') };
+      // Sınırı aşan yanıt okunmaz; boyut tutmadığı için çağıran "uyuşmuyor" der (ağ hatası değil).
+      const tooBig = (n) => ({ size: n, sha1: '', sha512: '', sha256: '', tooBig: true });
+      const declared = Number(r.headers?.get?.('content-length') ?? 0);
+      if (declared > limit) { await r.body?.cancel?.().catch(() => {}); return tooBig(declared); }
+      const hs = ['sha1', 'sha512', 'sha256'].map((a) => createHash(a));
+      let size = 0;
+      const reader = r.body?.getReader?.();
+      if (reader) {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.length;
+          if (size > limit) { await reader.cancel().catch(() => {}); return tooBig(size); }
+          for (const x of hs) x.update(value);
+        }
+      }
+      const [sha1, sha512, sha256] = hs.map((x) => x.digest('hex'));
+      return { size, sha1, sha512, sha256 };
     },
   };
 }

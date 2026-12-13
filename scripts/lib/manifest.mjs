@@ -11,8 +11,13 @@ const NAMED_KEYS = ['LEFT_ALT', 'RIGHT_ALT', 'LEFT_CONTROL', 'RIGHT_CONTROL', 'L
 
 const CTRL = /[\u0000-\u001f\u007f]/;
 export const validId = (s) => typeof s === 'string' && /^[a-z0-9-]{3,64}$/.test(s) && !s.startsWith('-') && !s.endsWith('-');
+// v6.2: Windows aygıt adları (CON.jar, com1.jar ...) launcher'da dosya açınca aygıta yazar: reddedilir (secure.cpp ile aynı).
+export const windowsDevice = (s) => {
+  const base = String(s).split('.')[0].toLowerCase();
+  return ['con', 'prn', 'aux', 'nul', 'conin$', 'conout$', 'clock$'].includes(base) || /^(com|lpt)[0-9]$/.test(base);
+};
 export const validFile = (s) => typeof s === 'string' && /^[A-Za-z0-9._+-]{1,128}$/.test(s) && !s.includes('..') &&
-  !s.startsWith('.') && s.length > 4 && s.toLowerCase().endsWith('.jar');
+  !s.startsWith('.') && s.length > 4 && s.toLowerCase().endsWith('.jar') && !windowsDevice(s);
 export const validMc = (s) => typeof s === 'string' && /^[0-9a-z.-]{1,32}$/.test(s);
 export const validName = (s) => typeof s === 'string' && Buffer.byteLength(s) >= 1 && Buffer.byteLength(s) <= 40 && !CTRL.test(s) &&
   !s.startsWith(' ') && !s.endsWith(' ');
@@ -28,6 +33,28 @@ export function validKey(k) {
 }
 export const validCmd = (c) => typeof c === 'string' && c.length >= 2 && Buffer.byteLength(c) <= 101 && c[0] === '/' && c[1] !== ' ' &&
   !CTRL.test(c);
+
+// v6.2: paketten gelen kısa komutlar sunucuda oyuncunun yetkisiyle çalışır. Yönetici, ekonomi, mesaj ve yıkıcı komutlar
+// pakette olamaz (launcher secure.cpp pack_quick_cmd_safe ve Android Security.unsafePackCommand ile aynı liste).
+export const BANNED_CMDS = new Set([
+  'op', 'deop', 'ban', 'ban-ip', 'banip', 'pardon', 'pardon-ip', 'kick', 'stop', 'restart', 'reload', 'rl', 'plugman',
+  'whitelist', 'save-off', 'save-all', 'difficulty', 'gamerule', 'execute', 'function', 'datapack', 'data', 'fill',
+  'clone', 'setblock', 'summon', 'kill', 'clear', 'give', 'item', 'enchant', 'effect', 'attribute', 'scoreboard',
+  'tag', 'team', 'trigger', 'tellraw', 'title', 'worldborder', 'forceload', 'setworldspawn', 'spreadplayers',
+  'pay', 'eco', 'economy', 'money', 'balance-set', 'sudo', 'lp', 'luckperms', 'perm', 'perms', 'pex', 'permissions',
+  'manuadd', 'deluser', 'password', 'changepassword', 'changepass', 'unregister', 'delhome', 'delwarp', 'remove',
+  'trust', 'untrust', 'abandonclaim', 'abandonallclaims', 'transferclaim', 'trade', 'sell', 'sellall', 'ah', 'auction',
+  'transfer', 'ignore', 'mail', 'msg', 'tell', 'w', 'r', 'reply', 'me', 'say', 'broadcast', 'bc', 'pv', 'vault',
+  'console', 'rcon', 'sk', 'skript', 'script', 'js', 'eval',
+]);
+export function unsafeCmd(c) {
+  if (typeof c !== 'string' || c.length < 2 || c[0] !== '/') return 'komut / ile başlamalı';
+  if (c.includes('\u00a7')) return '§ biçim kodu';
+  let verb = c.slice(1).split(' ')[0].toLowerCase();
+  verb = verb.includes(':') ? verb.slice(verb.indexOf(':') + 1) : verb;
+  if (!/^[a-z0-9_-]*$/.test(verb)) return 'komut adı yalnızca harf/rakam olmalı';
+  return BANNED_CMDS.has(verb) ? `pakette izin verilmeyen komut: /${verb}` : null;
+}
 
 // Tek satır, en çok max bayt (UTF-8 karakter ortasından kesilmez).
 export function oneLine(s, max) {
@@ -73,7 +100,10 @@ export function checkManifest(p, bytes = 0) {
   if (!(zf >= 1.5 && zf <= 50)) e.push('zoom 1.5-50 olmalı');
   const quick = s.quick ?? [];
   if (!Array.isArray(quick) || quick.length > 9) e.push('en çok 9 kısa komut');
-  else for (const q of quick) if (!validCmd(q.cmd) || (q.key && !validKey(q.key))) e.push('geçersiz kısa komut');
+  else for (const q of quick) {
+    if (!validCmd(q.cmd) || (q.key && !validKey(q.key))) e.push('geçersiz kısa komut');
+    else { const bad = unsafeCmd(q.cmd); if (bad) e.push(`güvensiz kısa komut: ${bad}`); }
+  }
   const mods = p.mods;
   if (!Array.isArray(mods) || mods.length < 1 || mods.length > MAX_MODS) return [...e, 'mod sayısı 1-150 olmalı'];
   const files = new Set(), hashes = new Set();

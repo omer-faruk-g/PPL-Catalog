@@ -12,13 +12,14 @@ import { fileURLToPath } from 'node:url';
 import { buildIndex, indexText, sameIndex } from './lib/index.mjs';
 import { parseManifest, validId, writeManifest } from './lib/manifest.mjs';
 import { modrinth } from './lib/modrinth.mjs';
+import { prRules } from './lib/pr.mjs';
 import { extractCode, parseSubmitCode } from './lib/submit.mjs';
 import { resolveSubmission, verifyManifest } from './lib/verify.mjs';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));  // Windows'ta da doğru yol
+// Windows'ta da doğru yol. v6.2: PR denetimi taban dalın betikleriyle çalışır (PR kendi denetleyicisini değiştiremez),
+// bu yüzden denetlenen çalışma ağacı CATALOG_ROOT ile verilebilir.
+const ROOT = process.env.CATALOG_ROOT || fileURLToPath(new URL('..', import.meta.url));
 const PACKS = join(ROOT, 'packs');
-const BINARY = /\.(jar|exe|dll|so|dylib|zip|mrpack|class|bin|7z|rar|msi)$/i;
-const MAINTAINERS = ['omer-faruk-g', 'github-actions[bot]'];
 
 function output(key, value) {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
@@ -93,21 +94,14 @@ async function check() {
 }
 
 function pr(baseRef, prAuthor) {
-  const changed = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMR', `${baseRef}...HEAD`], { cwd: ROOT, encoding: 'utf8' })
-    .split('\n').filter(Boolean);
-  const errors = [];
-  for (const f of changed) {
-    if (BINARY.test(f)) errors.push(`ikili dosya eklenemez: ${f}`);
-    const size = Number(execFileSync('git', ['cat-file', '-s', `HEAD:${f}`], { cwd: ROOT, encoding: 'utf8' }).trim());
-    if (size > 512 * 1024) errors.push(`dosya çok büyük: ${f}`);
-    const m = /^packs\/([a-z0-9-]+)\.pplpack\.json$/.exec(f);
-    if (!m || MAINTAINERS.includes(prAuthor)) continue;
-    let old = null;
-    try { old = JSON.parse(execFileSync('git', ['show', `${baseRef}:${f}`], { cwd: ROOT, encoding: 'utf8' })); } catch { /* yeni paket */ }
-    const now = parseManifest(readFileSync(join(ROOT, f), 'utf8')).pack;
-    if (old?.author && old.author.toLowerCase() !== prAuthor.toLowerCase()) errors.push(`${f}: başka bir yapımcının paketi değiştirilemez`);
-    if (now?.author && now.author.toLowerCase() !== prAuthor.toLowerCase()) errors.push(`${f}: author alanı PR yazarıyla aynı olmalı`);
-  }
+  const git = (args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' });
+  const raw = git(['diff', '--name-status', '-M', '--diff-filter=ACDMRT', `${baseRef}...HEAD`]).split('\n').filter(Boolean);
+  const changed = raw.map((l) => {
+    const p = l.split('\t');
+    return p[0].startsWith('R') ? { status: p[0], from: p[1], path: p[2] } : { status: p[0], path: p[1] };
+  });
+  const errors = prRules(changed, prAuthor, (f) => git(['show', `${baseRef}:${f}`]),
+    (f) => readFileSync(join(ROOT, f), 'utf8'), (f) => Number(git(['cat-file', '-s', `HEAD:${f}`]).trim()));
   if (errors.length) {
     console.error(list(errors));
     process.exitCode = 1;

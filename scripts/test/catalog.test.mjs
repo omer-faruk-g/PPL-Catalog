@@ -174,3 +174,56 @@ test('index manifest baytlarından üretilir, hatalı dosya atlanır', async () 
   const again = buildIndex([{ name: 'pvp-boost-gamer42.pplpack.json', text, updated: '2026-12-19' }], new Map(), new Date());
   assert.ok(sameIndex(index, again.index), 'yalnızca zaman farklıysa aynı sayılır');
 });
+
+// --- v6.2 güvenlik: negatif testler ---
+import { unsafeCmd, validFile } from '../lib/manifest.mjs';
+import { prRules } from '../lib/pr.mjs';
+
+test('v6.2: zararlı kısa komutlar ve aygıt adları reddedilir', () => {
+  for (const c of ['/op x', '/minecraft:op x', '/PAY x 1000', '/execute run op x', '/lp user x permission set *', '/msg x §k', '/give @s tnt'])
+    assert.ok(unsafeCmd(c), c);
+  for (const c of ['/spawn', '/home ev', '/hub']) assert.equal(unsafeCmd(c), null, c);
+  for (const f of ['CON.jar', 'nul.jar', 'com1.jar', 'LPT9.jar', 'aux.x.jar']) assert.equal(validFile(f), false, f);
+  for (const f of ['console.jar', 'com10.jar', 'sodium.jar']) assert.equal(validFile(f), true, f);
+});
+
+test('v6.2: zararlı kısa komutlu manifest checkManifest\'ten geçemez', async () => {
+  const { mr } = fakeModrinth([SODIUM, ZOOM]);
+  const { pack: p, errors } = await resolveSubmission(parseSubmitCode(code()).sub, 'omer-faruk-g', mr);
+  assert.deepEqual(errors, []);
+  const bad = JSON.parse(JSON.stringify(p));
+  bad.settings.quick = [{ key: 'F6', cmd: '/op saldirgan' }];
+  assert.ok(checkManifest(bad).some((e) => e.includes('güvensiz kısa komut')));
+  assert.equal(checkManifest(p).length, 0);
+});
+
+test('v6.2: sahte/dev CDN yanıtı akışta kesilir', async () => {
+  const m = jar(SODIUM.project, SODIUM.version, SODIUM.file, SODIUM.body);
+  const big = modrinth(async () => new Response('x'.repeat(m.size + 100)));
+  const hb = await big.hashFile(m);
+  assert.ok(hb.tooBig && hb.size > m.size && hb.sha512 === '');
+  const fake = modrinth(async () => new Response('Sodium-icerik'));  // aynı boyut, farklı özet
+  const h2 = await fake.hashFile(m);
+  assert.equal(h2.size, m.size);
+  assert.notEqual(h2.sha512, m.sha512);
+  const ok = await modrinth(async () => new Response(SODIUM.body)).hashFile(m);
+  assert.equal(ok.sha256, m.sha256);
+});
+
+test('v6.2: PR kuralları: bakımcı olmayan yalnızca kendi paket dosyasına dokunabilir', () => {
+  const mine = JSON.stringify({ author: 'ali' });
+  const theirs = JSON.stringify({ author: 'veli' });
+  const run = (entries, author = 'ali', old = {}, now = {}) => prRules(entries, author, (f) => {
+    if (!(f in old)) throw new Error('yok');
+    return old[f];
+  }, (f) => now[f] ?? mine, () => 100);
+  const errs = (...a) => run(...a);
+  assert.deepEqual(errs([{ status: 'A', path: 'packs/a-ali.pplpack.json' }], 'ali', {}, { 'packs/a-ali.pplpack.json': mine }), []);
+  assert.ok(errs([{ status: 'M', path: 'scripts/validate.mjs' }]).some((e) => e.includes('yalnızca packs')));
+  assert.ok(errs([{ status: 'M', path: '.github/workflows/validate.yml' }]).length > 0);
+  assert.ok(errs([{ status: 'D', path: 'packs/b-veli.pplpack.json' }], 'ali', { 'packs/b-veli.pplpack.json': theirs }).some((e) => e.includes('silinemez')));
+  assert.ok(errs([{ status: 'R100', from: 'packs/b-veli.pplpack.json', path: 'packs/b-ali.pplpack.json' }]).some((e) => e.includes('yeniden adlandırılamaz')));
+  assert.ok(errs([{ status: 'M', path: 'packs/b-veli.pplpack.json' }], 'ali', { 'packs/b-veli.pplpack.json': theirs }).some((e) => e.includes('başka bir yapımcının')));
+  assert.ok(errs([{ status: 'A', path: 'packs/x.jar' }]).some((e) => e.includes('ikili')));
+  assert.deepEqual(run([{ status: 'M', path: 'scripts/validate.mjs' }, { status: 'D', path: 'packs/b-veli.pplpack.json' }], 'omer-faruk-g'), []);
+});
