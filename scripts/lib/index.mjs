@@ -1,9 +1,11 @@
 // index.mjs — packs/*.pplpack.json'dan catalog-index.json üretir. Launcher index'teki SHA-256 ile manifestin
 // değişmediğini doğrular; bu yüzden özet her zaman depodaki dosyanın baytlarından hesaplanır.
+import { summarize } from './fps.mjs';
 import { parseManifest, sha256 } from './manifest.mjs';
 
 // files: [{ name: 'x.pplpack.json', text, updated: 'YYYY-MM-DD' }], status: id -> 'ok' | 'broken'
-export function buildIndex(files, status = new Map(), now = new Date()) {
+// fps (v7.7): id -> fps/<id>.json içeriği (topluluk ölçümleri); pakete ekran kartı başına medyan satırları yazılır.
+export function buildIndex(files, status = new Map(), now = new Date(), fps = new Map()) {
   const packs = [], errors = [];
   for (const f of files) {
     const { pack, errors: e } = parseManifest(f.text);
@@ -15,6 +17,8 @@ export function buildIndex(files, status = new Map(), now = new Date()) {
       bytes: Buffer.byteLength(f.text), updated: f.updated, status: status.get(pack.id) ?? 'ok',
     };
     if (pack.bench?.avgFps > 0) entry.bench = { avgFps: pack.bench.avgFps, low1Fps: pack.bench.low1Fps ?? 0, gpu: pack.bench.gpu ?? '' };
+    const rows = fps.has(pack.id) ? summarize(fps.get(pack.id)) : [];
+    if (rows.length) entry.fps = rows;
     packs.push(entry);
   }
   packs.sort((a, b) => (a.updated === b.updated ? a.id.localeCompare(b.id) : a.updated < b.updated ? 1 : -1));

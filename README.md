@@ -26,17 +26,26 @@ karşılaştırır, sonra her jar'ı Modrinth CDN'den indirip boyut + SHA-1 + SH
 Kurallar: en çok 150 mod, manifest en çok 96 KB, RAM 1024-16384 MB, en çok 9 kısa komut, etiketler `pvp`, `survival`,
 `smp`, `lowend`, `mobile`. Bir paketi yalnızca onu gönderen GitHub kullanıcısı güncelleyebilir.
 
-### İş akışları
+### Topluluk FPS ölçümleri (v7.7)
+
+Launcher'da kurulu bir katalog paketiyle oyunda F9 ile ölçüm alınınca, pakete ait kartta **Ölçümünü paylaş** çıkar. Düğme
+`fps` etiketli bir Issue açar (yalnızca paket, ekran kartı adı, Minecraft sürümü, ortalama ve %1 düşük FPS). Bot ölçümü
+`fps/<paket>.json` dosyasına ekler; `catalog-index.json` her pakete ekran kartı başına medyan özet yazar. Launcher bu
+özetten "senin GPU'nda kaç FPS" tahminini gösterir: aynı kart ölçülmüşse doğrudan o medyan, ölçülmemişse ortak
+paketlerdeki ölçümlerden oranla hesaplanan tahmin. Bir hesap her ekran kartı için tek ölçüm tutar, yazılımsal çizici
+(llvmpipe) ölçümleri ve medyanın 3 katından uzak değerler sayılmaz.
+
 
 - `intake.yml`: `paket` etiketli Issue açılınca ya da düzenlenince doğrular ve PR açar.
 - `validate.yml`: her PR'da testler, ikili dosya yasağı, sahiplik ve tüm manifestlerin çevrimiçi doğrulaması.
+- `fps.yml`: `fps` etiketli Issue açılınca ölçümü ekler, listeyi üretir, doğrudan main'e yazar ve Issue'yu kapatır.
 - `index.yml`: main'e her birleşmede ve her pazartesi `catalog-index.json`'ı üretir, silinmiş sürümleri `broken` işaretler.
 
 ### Depo ayarları (bir kez)
 
 - Depo herkese açık olmalı (launcher listeyi `raw.githubusercontent.com` ve `cdn.jsdelivr.net` üzerinden okur).
 - Settings > Actions > General: "Read and write permissions" ve "Allow GitHub Actions to create and approve pull requests".
-- Issues > Labels: `paket` etiketi oluşturulmalı (form bu etiketi otomatik ekler).
+- Issues > Labels: `paket` ve `fps` etiketleri oluşturulmalı (formlar bu etiketleri otomatik ekler).
 
 ## English
 

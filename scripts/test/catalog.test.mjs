@@ -227,3 +227,72 @@ test('v6.2: PR kuralları: bakımcı olmayan yalnızca kendi paket dosyasına do
   assert.ok(errs([{ status: 'A', path: 'packs/x.jar' }]).some((e) => e.includes('ikili')));
   assert.deepEqual(run([{ status: 'M', path: 'scripts/validate.mjs' }, { status: 'D', path: 'packs/b-veli.pplpack.json' }], 'omer-faruk-g'), []);
 });
+
+// ---- v7.7 topluluk FPS ölçümleri ----
+import { readFileSync } from 'node:fs';
+import { addReport, extractFpsCode, gpuKey, parseFpsCode, parseFpsDb, summarize } from '../lib/fps.mjs';
+
+// Launcher testindeki (launcher/tests/catalog_test.cpp) örneklerle aynı: iki taraf aynı anahtarı üretmeli.
+const GPU_KEYS = [
+  ['NVIDIA GeForce RTX 3060/PCIe/SSE2', 'geforce rtx 3060'],
+  ['NVIDIA GeForce RTX 3060', 'geforce rtx 3060'],
+  ['NVIDIA GeForce RTX 3060 Laptop GPU/PCIe/SSE2', 'geforce rtx 3060 laptop'],
+  ['AMD Radeon RX 6600 (radeonsi, navi23, LLVM 15.0.7, DRM 3.49, 6.1.0)', 'radeon rx 6600'],
+  ['Radeon RX 580 Series', 'radeon rx 580 series'],
+  ['Mesa Intel(R) UHD Graphics 620 (KBL GT2)', 'uhd graphics 620'],
+  ['Intel(R) UHD Graphics 620', 'uhd graphics 620'],
+  ['Adreno (TM) 830', 'adreno 830'],
+  ['Mali-G715', 'mali g715'],
+  ['', ''],
+];
+
+test('fps: ekran kartı anahtarı sürücüden bağımsız', () => {
+  for (const [name, key] of GPU_KEYS) assert.equal(gpuKey(name), key, name);
+});
+
+const fcode = (o = {}) => ['PPLFPS1', `pack=${o.pack ?? 'ppl-test-paketi-omer-faruk-g'}`, `sha=${o.sha ?? '07aa440e1f9af38d'}`,
+  `gpu=${o.gpu ?? 'NVIDIA GeForce RTX 3060/PCIe/SSE2'}`, `mc=${o.mc ?? '1.21.8'}`, `avg=${o.avg ?? '241.5'}`, `low1=${o.low1 ?? '118'}`,
+  `sec=${o.sec ?? '60'}`].join('\n');
+
+test('fps: kod okunur ve sınırlar uygulanır', () => {
+  const body = `### Ölçüm kodu\n\n\`\`\`text\n${fcode()}\n\`\`\`\n`;
+  const { report, errors } = parseFpsCode(extractFpsCode(body));
+  assert.deepEqual(errors, []);
+  assert.equal(report.key, 'geforce rtx 3060');
+  assert.equal(report.avg, 241.5);
+  assert.ok(parseFpsCode(fcode({ avg: '99999' })).errors.length);
+  assert.ok(parseFpsCode(fcode({ low1: '300' })).errors.length);  // %1 düşük ortalamadan büyük olamaz
+  assert.ok(parseFpsCode(fcode({ sec: '12' })).errors.length);
+  assert.ok(parseFpsCode(fcode({ gpu: 'llvmpipe (LLVM 15.0.7, 256 bits)' })).errors.length);
+  assert.ok(parseFpsCode(fcode({ pack: '../x' })).errors.length);
+  assert.ok(parseFpsCode(fcode() + '\nrm=-rf').errors.length);
+  assert.equal(extractFpsCode('kod yok'), null);
+});
+
+test('fps: hesap başına tek ölçüm, medyan ve uç değer atma', () => {
+  let db = parseFpsDb('');
+  const rep = (gpu, avg, low1 = avg / 2) => parseFpsCode(fcode({ gpu, avg: String(avg), low1: String(low1) })).report;
+  db = addReport(db, rep('NVIDIA GeForce RTX 3060', 200), 'Ali', '2026-12-20');
+  db = addReport(db, rep('NVIDIA GeForce RTX 3060/PCIe/SSE2', 240), 'ali', '2026-12-21');  // aynı kişi + kart: yer değiştirir
+  db = addReport(db, rep('NVIDIA GeForce RTX 3060', 260), 'veli', '2026-12-21');
+  db = addReport(db, rep('NVIDIA GeForce RTX 3060', 250), 'ayse', '2026-12-21');
+  db = addReport(db, rep('NVIDIA GeForce RTX 3060', 2900, 900), 'yalanci', '2026-12-22');  // medyanın 3 katından büyük: atılır
+  db = addReport(db, rep('Intel(R) UHD Graphics 620', 60), 'can', '2026-12-22');
+  assert.equal(db.reports.length, 5);
+  const rows = summarize(db);
+  assert.equal(rows[0].key, 'geforce rtx 3060');
+  assert.equal(rows[0].n, 3);
+  assert.equal(rows[0].avg, 250);
+  assert.equal(rows[1].key, 'uhd graphics 620');
+  assert.equal(rows[1].avg, 60);
+});
+
+test('fps: index pakete özet satırları yazar', () => {
+  const text = readFileSync(new URL('../../packs/ppl-test-paketi-omer-faruk-g.pplpack.json', import.meta.url), 'utf8');
+  let db = parseFpsDb('');
+  db = addReport(db, parseFpsCode(fcode()).report, 'ali', '2026-12-20');
+  const { index, errors } = buildIndex([{ name: 'ppl-test-paketi-omer-faruk-g.pplpack.json', text, updated: '2026-12-12' }], new Map(), new Date(),
+    new Map([['ppl-test-paketi-omer-faruk-g', db]]));
+  assert.deepEqual(errors, []);
+  assert.deepEqual(index.packs[0].fps, [{ gpu: 'NVIDIA GeForce RTX 3060/PCIe/SSE2', key: 'geforce rtx 3060', avg: 241.5, low1: 118, n: 1 }]);
+});

@@ -1,0 +1,56 @@
+# v7.7 topluluk FPS ölçümü: launcher'daki "Ölçümünü paylaş" düğmesi "fps" etiketli Issue açar. Bot PPLFPS1 kodunu okur,
+# fps/<paket>.json'a ekler, catalog-index.json'u yeniden üretir ve doğrudan main'e yazar (yalnızca bu iki dosya).
+# Issue gövdesi güvenilmez veridir: yalnızca validate.mjs okur (olay JSON'undan), kabuğa hiçbir zaman verilmez.
+name: FPS ölçümü
+on:
+  issues:
+    types: [opened, edited]
+permissions:
+  contents: write
+  issues: write
+# Eşzamanlılık grubu yok: grupta bekleyen eski çalışmalar iptal edilir ve ölçüm kaybolurdu. Bunun yerine her deneme
+# main'in en son hâline ölçümü yeniden uygular (aynı hesap + kart için ekleme tekrarlanınca sonuç değişmez).
+jobs:
+  fps:
+    if: contains(github.event.issue.labels.*.name, 'fps') && github.event.issue.state == 'open'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Testler
+        run: npm test
+      - name: Ölçümü oku ve ekle
+        id: fps
+        run: node scripts/validate.mjs fps "$GITHUB_EVENT_PATH" out
+      - name: Listeyi üret ve kaydet
+        if: steps.fps.outputs.ok == 'true'
+        env:
+          PACK_ID: ${{ steps.fps.outputs.id }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          case "$PACK_ID" in (*[!a-z0-9-]*|'') echo "gecersiz kimlik"; exit 1;; esac
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3 4 5; do
+            git fetch -q origin main && git checkout -q -B fps-yaz origin/main
+            node scripts/validate.mjs fps "$GITHUB_EVENT_PATH" out2 >/dev/null
+            node scripts/validate.mjs index
+            git add "fps/${PACK_ID}.json" catalog-index.json
+            if git diff --cached --quiet; then exit 0; fi
+            git commit -q -m "FPS ölçümü: ${PACK_ID} (#${ISSUE})"
+            if git push -q origin HEAD:main; then exit 0; fi
+            sleep $((i * 4))
+          done
+          exit 1
+      - name: Issue'ya sonucu yaz
+        if: always() && steps.fps.outputs.comment == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+          OK: ${{ steps.fps.outputs.ok }}
+        run: |
+          gh issue comment "$ISSUE" --body-file out/comment.md
+          if [ "$OK" = "true" ]; then gh issue close "$ISSUE"; fi

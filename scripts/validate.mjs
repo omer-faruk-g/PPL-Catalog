@@ -4,13 +4,15 @@
 //   check                                 packs/ altındaki tüm manifestleri çevrimiçi doğrular (validate.yml)
 //   pr <taban ref> <PR yazarı>            PR'da ikili dosya yok, başkasının paketi değişmemiş (validate.yml)
 //   index [--online]                      catalog-index.json üretir; --online: bozuk paketleri işaretler (index.yml)
+//   fps <olay.json> <çıktı klasörü>      v7.7: Issue'daki PPLFPS1 ölçümünü fps/<paket>.json'a ekler (fps.yml)
 // Issue/PR içeriği güvenilmezdir: yalnızca JSON olarak okunur, kabuğa hiçbir zaman verilmez.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { addReport, extractFpsCode, fpsText, parseFpsCode, parseFpsDb } from './lib/fps.mjs';
 import { buildIndex, indexText, sameIndex } from './lib/index.mjs';
-import { parseManifest, validId, writeManifest } from './lib/manifest.mjs';
+import { parseManifest, sha256, validId, writeManifest } from './lib/manifest.mjs';
 import { modrinth } from './lib/modrinth.mjs';
 import { prRules } from './lib/pr.mjs';
 import { extractCode, parseSubmitCode } from './lib/submit.mjs';
@@ -20,6 +22,7 @@ import { resolveSubmission, verifyManifest } from './lib/verify.mjs';
 // bu yüzden denetlenen çalışma ağacı CATALOG_ROOT ile verilebilir.
 const ROOT = process.env.CATALOG_ROOT || fileURLToPath(new URL('..', import.meta.url));
 const PACKS = join(ROOT, 'packs');
+const FPS = join(ROOT, 'fps');
 
 function output(key, value) {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
@@ -125,11 +128,51 @@ async function index(online) {
   const file = join(ROOT, 'catalog-index.json');
   const prev = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
   if (!online) for (const p of prev?.packs ?? []) status.set(p.id, p.status ?? 'ok');
-  const { index: idx, errors } = buildIndex(files, status);
+  const fps = new Map();
+  if (existsSync(FPS))
+    for (const f of readdirSync(FPS).filter((x) => /^[a-z0-9-]+\.json$/.test(x))) {
+      const db = parseFpsDb(readFileSync(join(FPS, f), 'utf8'));
+      if (db.reports.length) fps.set(f.slice(0, -5), db);
+    }
+  const { index: idx, errors } = buildIndex(files, status, new Date(), fps);
   for (const e of errors) console.error(`ATLANDI ${e}`);
   if (prev && sameIndex(prev, idx)) return console.log('catalog-index.json değişmedi');
   writeFileSync(file, indexText(idx));
   console.log(`catalog-index.json: ${idx.packs.length} paket`);
+}
+
+// v7.7 topluluk FPS ölçümü: paket katalogda olmalı ve ölçüm kurulu manifestin bugünkü sürümüyle yapılmış olmalı
+// (sha ilk 16). Dosyaya yazar; index'i ve commit'i iş akışı yapar.
+function fps(eventPath, outDir) {
+  mkdirSync(outDir, { recursive: true });
+  const ev = JSON.parse(readFileSync(eventPath, 'utf8'));
+  const author = String(ev.issue?.user?.login ?? '');
+  const reject = (errors) => {
+    writeFileSync(join(outDir, 'comment.md'), `Ölçüm kaydedilmedi.\n\n${list(errors)}\n`);
+    output('ok', 'false');
+    output('comment', 'true');
+  };
+  if (!/^[A-Za-z0-9-]{1,39}$/.test(author)) return reject(['Issue yazarı okunamadı']);
+  const code = extractFpsCode(ev.issue?.body);
+  if (!code) return reject(['Issue içinde PPLFPS1 ile başlayan ölçüm kodu bulunamadı']);
+  const { report, errors } = parseFpsCode(code);
+  if (errors.length) return reject(errors);
+  const file = join(PACKS, `${report.pack}.pplpack.json`);
+  if (!existsSync(file)) return reject(['bu paket katalogda yok']);
+  const text = readFileSync(file, 'utf8');
+  if (!sha256(Buffer.from(text, 'utf8')).startsWith(report.sha)) return reject(['ölçüm paketin eski bir sürümüyle yapılmış; güncelleyip yeniden ölç']);
+  const { pack } = parseManifest(text);
+  if (pack && pack.mc !== report.mc) return reject([`paket Minecraft ${pack.mc} için, ölçüm ${report.mc}`]);
+  mkdirSync(FPS, { recursive: true });
+  const dbFile = join(FPS, `${report.pack}.json`);
+  const db = addReport(parseFpsDb(existsSync(dbFile) ? readFileSync(dbFile, 'utf8') : ''), report, author, new Date().toISOString().slice(0, 10));
+  writeFileSync(dbFile, fpsText(db));
+  writeFileSync(join(outDir, 'comment.md'),
+    `Teşekkürler, ölçüm eklendi: **${md(report.gpu)}**, ortalama ${report.avg} FPS, %1 düşük ${report.low1} FPS (${md(report.pack)}).\n` +
+    `Launcher'daki "senin GPU'nda" tahmini bir sonraki liste yenilemesinde güncellenir.\n`);
+  output('ok', 'true');
+  output('id', report.pack);
+  output('comment', 'true');
 }
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -138,8 +181,9 @@ try {
   else if (cmd === 'check') await check();
   else if (cmd === 'pr') pr(args[0], args[1] ?? '');
   else if (cmd === 'index') await index(args.includes('--online'));
+  else if (cmd === 'fps') fps(args[0], args[1] ?? 'out');
   else {
-    console.error('kullanım: validate.mjs intake|check|pr|index');
+    console.error('kullanım: validate.mjs intake|check|pr|index|fps');
     process.exitCode = 2;
   }
 } catch (err) {

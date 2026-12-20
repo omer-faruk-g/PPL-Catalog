@@ -1,0 +1,21 @@
+name: FPS ölçümü paylaş / Share an FPS result
+description: Photon Pulse Launcher "Ölçümünü paylaş" düğmesinin açtığı form. Başkaları paketi kurmadan önce kendi ekran kartında kaç FPS alacağını görür.
+title: "[FPS] "
+labels: ["fps"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Bu form launcher'daki Katalog Pazarı'nda, kurulu bir paketin **Ölçümünü paylaş** düğmesinden açılır ve kod hazır gelir.
+        Bot ölçümü ekran kartına göre gruplar ve medyanını alır. Bir hesap her ekran kartı için tek ölçüm tutar (yenisi eskisinin yerine geçer).
+        Paylaşılan: paket, ekran kartı adı, Minecraft sürümü, ortalama ve %1 düşük FPS. Başka bilgi gönderilmez.
+
+        Opened by the launcher's **Share my result** button with the code filled in. Only pack, GPU name, Minecraft version and FPS are shared.
+  - type: textarea
+    id: code
+    attributes:
+      label: Ölçüm kodu / Result code
+      description: PPLFPS1 ile başlayan metin. Launcher doldurur.
+      render: text
+    validations:
+      required: true

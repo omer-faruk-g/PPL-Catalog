@@ -4,7 +4,7 @@ name: Katalog listesi
 on:
   push:
     branches: [main]
-    paths: ['packs/**', 'scripts/**']
+    paths: ['packs/**', 'scripts/**', 'fps/**']
   schedule:
     - cron: '17 4 * * 1'
   workflow_dispatch:
